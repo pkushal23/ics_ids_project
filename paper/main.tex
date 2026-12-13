@@ -1,0 +1,710 @@
+\documentclass[conference]{IEEEtran}
+\IEEEoverridecommandlockouts
+\usepackage{cite}
+\usepackage{amsmath,amssymb,amsfonts}
+\usepackage{graphicx}
+\usepackage{textcomp}
+\usepackage{xcolor}
+\usepackage{array}
+\usepackage{booktabs}
+\usepackage{url}
+\usepackage{graphics} 
+
+\newcommand{\fillin}[1]{\textcolor{red}{[#1]}}
+\graphicspath{{figures/}}
+
+\begin{document}
+
+\title{A Preliminary Gray-Box Evaluation of Adversarial Evasion Attacks on Reconstruction-Based Intrusion Detection Systems in Industrial Control Systems}
+
+% If the venue uses double-blind review, replace the author block below with:
+% \author{\IEEEauthorblockN{Anonymous Authors}}
+\author{
+\IEEEauthorblockN{Ravi Uyyala}
+\IEEEauthorblockA{\textit{Department of CSE}\\
+\textit{Chaitanya Bharathi}\\
+\textit{Institute of Technology}\\
+Hyderabad, India\\
+uyyala.ravi@gmail.com}
+\and
+\IEEEauthorblockN{Kushal Reddy Phoreddy}
+\IEEEauthorblockA{\textit{Department of CSE}\\
+\textit{Chaitanya Bharathi}\\
+\textit{Institute of Technology}\\
+Hyderabad, India\\
+p.kushal1911@gmail.com}
+\and
+\IEEEauthorblockN{Prathik Rao Ponugoti}
+\IEEEauthorblockA{\textit{Department of CSE}\\
+\textit{Chaitanya Bharathi}\\
+\textit{Institute of Technology}\\
+Hyderabad, India\\
+prathik06202006@gmail.com}
+}
+
+\maketitle
+
+% ==================================================================
+\begin{abstract}
+Reconstruction-based intrusion detectors for Industrial Control Systems
+(ICS) are usually tested against white-box adversarial attacks, without
+model-free baselines, and without checking that a perturbed window still
+represents an attack. This paper presents a gray-box evaluation framework
+that addresses these gaps and reports preliminary results for its first two knowledge levels. On the SWaT testbed,
+three autoencoder detectors (LSTM, 1D-CNN and Transformer) are attacked
+with projected gradient descent (PGD) at two knowledge levels: white-box
+(K0) and a surrogate that differs from the target only in its weights
+(K1). PGD is compared with random noise, replay and stale-data attacks
+under the same sensor budget, and an evasion is counted only if a validity
+filter still classifies the window as an attack. With a per-value budget
+of 10\% of the normal range and up to eight compromised sensors, the valid
+evasion rate of every bounded attack stayed below 10\% on attack windows
+near the detection threshold (about 18\% of the windows the detectors
+catch; the rest were almost never hidden). Under an equal budget, white-box PGD
+outperformed bounded replay on two of the three detectors, and on these
+two the K1 surrogate kept roughly one third to three quarters of the
+white-box success. Unbounded replay and stale-data attacks were more
+effective than PGD when a single sensor was compromised. Without range-aware sensor
+selection, most PGD evasions placed values outside the normal range,
+showing how ignoring validity overstates vulnerability.
+\end{abstract}
+
+\begin{IEEEkeywords}
+Industrial control systems, intrusion detection, adversarial attacks,
+gray-box attacks, transferability, replay attacks, SWaT.
+\end{IEEEkeywords}
+
+% ==================================================================
+\section{Introduction}
+\label{sec:intro}
+
+Process-based intrusion detectors for Industrial Control Systems (ICS)
+are often trained only on normal operation. They reconstruct a window of
+sensor and actuator readings and raise an alarm when the reconstruction
+error is too high. An attacker who controls a few sensor readings can try
+to lower this error and hide an ongoing attack.
+
+Most studies of such evasion assume a white-box attacker who knows the
+detector and its gradients \cite{liu2024,jia2021,khaw2024,perales2022}.
+Two further issues make published results hard to interpret. Simple
+model-free attacks, such as replaying recorded normal data, were often
+more effective than learned attacks \cite{erba2022}, yet learned attacks
+are rarely compared with them. In addition, an evasion is usually counted
+as a success without checking that the perturbed window still represents
+an attack \cite{perales2022}.
+
+This paper evaluates such detectors with a gray-box framework that
+addresses these three gaps. The framework reduces the attacker's knowledge
+of the detector step by step, compares learned attacks with model-free
+attacks under the same sensor budget, and counts only valid evasions. This
+paper reports a first implementation, limited to the two strongest
+knowledge levels. It asks three questions:
+\begin{itemize}
+\item[\textbf{Q1}] How much attack success is lost when the attacker knows
+everything about the detector except its weights?
+\item[\textbf{Q2}] Does model knowledge beat model-free attacks under the
+same sensor budget?
+\item[\textbf{Q3}] How much is vulnerability overstated if validity is not
+checked?
+\end{itemize}
+
+The contributions are:
+\begin{itemize}
+\item a gray-box evaluation framework and its first implementation on SWaT with three
+reconstruction-based detectors, two knowledge levels (K0, K1), four
+baselines including a magnitude-matched replay, and a validity filter
+applied to every attack;
+\item preliminary answers to Q1--Q3 with episode-level bootstrap confidence
+intervals;
+\item two practical lessons for evaluating such attacks: choosing
+compromised sensors without regard to the normal range produces mostly
+invalid evasions, and results depend strongly on how far an attack window
+lies above the threshold.
+\end{itemize}
+
+Section~\ref{sec:related} positions this work. Section~\ref{sec:setup}
+describes the setup, Section~\ref{sec:results} the results, and
+Section~\ref{sec:discussion} the limitations.
+
+% ==================================================================
+\section{Related Work}
+\label{sec:related}
+
+This section positions the paper against the closest studies
+(Table~\ref{tab:related}).
+
+\textit{Attacker knowledge.} Zizzo et al.\ hid attacks on SWaT with few
+compromised features but assumed knowledge of the detector
+\cite{zizzo2020}. FEVA-ICS benchmarked surrogate and query-based attacks
+on SWaT and BATADAL and found that transfer dropped between detectors with
+different temporal modeling \cite{ghosh2026}. Transfer of evasion attacks
+across industrial anomaly detectors was also studied in \cite{meskini2026}.
+Erba et al.\ proposed constrained concealment attacks against
+reconstruction-based anomaly detectors in ICS \cite{erba2020}. On the
+Tennessee Eastman Process, attacks on fault-diagnosis models were compared
+under white-, gray- and black-box settings \cite{zhuo2023,pozdnyakov2024}.
+Surrogate-based attacks rely on adversarial examples crafted on a
+substitute model transferring to the target \cite{papernot2017}. To our knowledge, none of these studies removes knowledge of the
+target one component at a time while also comparing with model-free attacks
+and checking validity.
+
+\textit{Model-free attacks.} Erba and Tippenhauer showed that replay and
+stale-data attacks, which need no detector knowledge, often beat learned
+concealment attacks \cite{erba2022}. Later learned attacks were compared
+only with other learned attacks \cite{xu2025,naqvi2025}.
+
+\textit{Validity.} Perales G\'omez et al.\ used Random Forest and XGBoost
+support models to keep only adversarial samples that remain anomalous, for
+white-box attacks on simulated TEP data \cite{perales2022}.
+
+\textit{Robustness of autoencoder detectors.} Kravchik and Shabtai
+reported that their lightweight convolutional and autoencoder detectors
+were robust to evasion: to avoid detection, the attacker had to give up
+the intended physical impact \cite{kravchik2022}. Our results
+are consistent with this and add which attack windows can be hidden, and
+with how much knowledge.
+
+\begin{table}[t]
+\caption{Position of this work among the closest studies}
+\label{tab:related}
+\centering
+\footnotesize
+\setlength{\tabcolsep}{4pt}
+\resizebox{\columnwidth}{!}{%
+\begin{tabular}{@{}lccc@{}}
+\toprule
+Study & \shortstack{Knowledge\\levels} & \shortstack{Model-free\\baseline} & \shortstack{Validity\\check} \\
+\midrule
+Zizzo et al.\ \cite{zizzo2020}             & detector known & no  & no  \\
+Perales G\'omez et al.\ \cite{perales2022} & white-box      & no  & yes \\
+Erba \& Tippenhauer \cite{erba2022}        & none needed    & yes & no  \\
+FEVA-ICS \cite{ghosh2026}                  & not controlled & no  & no  \\
+Meskini et al.\ \cite{meskini2026}         & not controlled & no  & no  \\
+This work                                  & K0, K1         & yes & yes \\
+\bottomrule
+\end{tabular}}
+\end{table}
+
+% ==================================================================
+\section{Experimental Setup}
+\label{sec:setup}
+
+Fig.~\ref{fig:framework} shows the pipeline. Choices that are specific to
+this implementation are marked as design choices.
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=\textwidth]{framework.png}
+\caption{Evaluation pipeline implemented in this paper (knowledge levels
+K0 and K1).}
+\label{fig:framework}
+\end{figure*}
+
+\subsection{Data}
+
+We use the dataset \cite{goh2016} of the SWaT water treatment testbed
+\cite{mathur2016}: 495{,}000 rows of normal
+operation and 449{,}919 rows of a later period that contains labeled
+attacks, recorded at 1\,Hz.
+The first six hours of normal operation are removed as a start-up period,
+and six constant columns are dropped. Five chemical analysers (AIT201,
+AIT402, AIT501, AIT502, AIT504) drift between the normal and the attack
+recording periods; after scaling, up to 72\% of their normal readings in
+the attack period lie more than 10\% outside the normal range. They are dropped, which
+leaves 40 features: 20 continuous sensors and 20 discrete actuators.
+Attacks that act only on these analysers can therefore not be evaluated.
+
+Features are min--max scaled using normal data only and are not clipped,
+so out-of-range values remain visible. Windows have length $T{=}10$ and
+never cross a gap, a split or an attack boundary. The normal file is cut
+into three contiguous, disjoint parts: target training (47{,}339 windows),
+surrogate training (23{,}669) and threshold calibration (11{,}835). Normal
+rows of the attack file form a held-out normal set (39{,}513 windows) used
+only to measure false positives.
+
+Attack rows are grouped into 35 contiguous episodes. One episode holds
+about two thirds of all attack rows, so a split by rows would leave very
+few evaluation episodes. As a design choice, this episode always goes to
+evaluation; the other episodes are sorted by length and 30\% of each group
+of ten is drawn for the validity filter. This gives 10 filter episodes
+(975 windows) and 25 evaluation episodes (4{,}959 windows, 3{,}590 of them
+from the dominant episode).
+
+\subsection{Target Detectors}
+
+Three autoencoders with different temporal modeling are trained on the
+target-training windows: an LSTM encoder-decoder (hidden size 64), a 1D
+convolutional autoencoder (64 and 16 channels) and a Transformer
+autoencoder (model width 16, two layers). Each scores a window $X$ by its
+reconstruction error
+\begin{equation}
+S(X) = \frac{1}{TD}\sum_{t=1}^{T}\sum_{j=1}^{D}\left(X_{t,j}-\hat X_{t,j}\right)^2 ,
+\end{equation}
+and flags it when $S(X) > \tau$, with $\tau$ the 99th percentile of $S$ on
+the calibration windows. All models use Adam (learning rate $10^{-3}$,
+batch 256, 15 epochs, seed 42).
+
+\subsection{Threat Model and Knowledge Levels}
+
+The attacker rewrites the readings of at most $k \in \{1,2,4,8\}$
+continuous sensors per window. Actuators are never changed. The attacker
+cannot query the detector and does not know its threshold.
+\begin{itemize}
+\item \textbf{K0 (white-box):} the attack uses the target itself.
+\item \textbf{K1:} a surrogate with the same architecture and training
+data but a different random initialisation and batch order. Only the
+weights are unknown. Three K1 surrogates (seeds 101--103) are trained per
+target and results are averaged over them.
+\end{itemize}
+Levels K2 and K3 of the framework (unknown architecture and unknown
+training data) are left for future work. K1 is therefore the mildest form of
+gray-box knowledge: the attacker knows the architecture and the training
+data, but not the weights. The transfer results reported here should not be
+read as a measure of attacks by an attacker who knows little about the
+detector.
+
+\subsection{Attacks}
+
+Attacks are applied to the evaluation windows that the target detects
+before perturbation ($A_f$).
+
+\textit{PGD.} PGD \cite{madry2018} lowers the reconstruction error of the
+attack model $g$ (the target at K0, a surrogate at K1):
+\begin{equation}
+X^{(i+1)} = \Pi\big(X^{(i)} - \alpha\, M \odot \mathrm{sign}\,\nabla_X S_g(X^{(i)})\big),
+\end{equation}
+where $M$ masks the $k$ chosen sensors and $\Pi$ keeps each value within
+$\epsilon$ of the original and within the normal range $[0,1]$. We use
+$\epsilon{=}0.1$, $\alpha{=}\epsilon/10$ and 50 steps.
+
+\textit{Range-aware sensor selection.} The $k$ sensors with the largest
+gradient magnitude of $g$ are chosen, but only among sensors whose values
+in the window can be brought into $[0,1]$ within $\epsilon$. Without this
+rule, sensors that the attack has already pushed far out of range have the
+largest gradients, are chosen first, and can never pass the range check
+(Section~\ref{sec:q3}). The rule follows the threat model, in which
+values stay within the normal range.
+
+\textit{Baselines.} All baselines change $k$ sensors.
+\textit{Noise} adds $\pm\epsilon$ with random sign on the same sensors as
+PGD at K0, so it isolates the value of the gradient direction.
+\textit{Replay} copies the sensors from a random normal window of the
+surrogate-training split, and \textit{stale data} holds each sensor at its
+last value before the attack episode \cite{erba2022}. Both are model-free,
+so they choose the $k$ sensors that deviate most from the pre-attack
+values, and they are not limited by $\epsilon$. \textit{Replay-$\epsilon$}
+is replay limited to the PGD budget: each value moves toward the replayed
+value by at most $\epsilon$ and stays in range. It gives a
+magnitude-matched comparison for Q2.
+
+\subsection{Validity Filter and Metrics}
+
+Following \cite{perales2022}, a perturbed window is \emph{valid} if
+(i) all modified values lie in $[0,1]$ and (ii) a Random Forest and an
+XGBoost classifier both still classify it as an attack. The classifiers
+are trained on the 975 filter windows against the calibration windows; no
+evaluation episode is used.
+
+The valid evasion rate of target $f$ is
+\begin{equation}
+\mathrm{VER}_f = \frac{|\{X \in A_f : S_f(X_{\mathrm{adv}}) \le \tau_f,\ X_{\mathrm{adv}}\ \text{valid}\}|}{|A_f|},
+\end{equation}
+and the raw evasion rate (RER) drops the validity condition. We also
+report the transfer ratio $\mathrm{VER}(K1)/\mathrm{VER}(K0)$ and the gap
+$\mathrm{RER}-\mathrm{VER}$.
+
+\textit{Near-threshold windows.} Some attacks shut down whole plant stages
+and score thousands of times $\tau$. No bounded change to eight sensors
+can hide them, so pooled rates would mainly count such windows. The main
+results therefore use the windows of $A_f$ whose clean score is at most
+$10\tau$ (691, 855 and 767 windows from 19, 17 and 19 episodes for the
+LSTM, CNN and Transformer detector). Together these are about 18\% of the
+12{,}536 windows that the three detectors catch before perturbation. The
+absolute rates depend on this cut-off; results by score margin, from which
+other cut-offs can be recomputed, are given in Section~\ref{sec:margin}.
+
+\textit{Confidence intervals.} Windows of the same episode are strongly
+correlated. 95\% confidence intervals are therefore computed by resampling
+whole episodes (2{,}000 bootstrap draws). Differences between two attacks
+are computed on the same draws, and a difference is called significant
+only if its interval excludes zero. No correction for multiple comparisons
+is applied, so the significance statements are indicative.
+
+% TODO: add once the repository is public (many venues ask for code):
+% Code and configuration files are available at \url{https://...}.
+
+% ==================================================================
+\section{Results}
+\label{sec:results}
+
+\subsection{Clean Detection}
+
+Table~\ref{tab:clean} shows clean performance. By construction, 1\% of
+calibration windows are flagged. On held-out normal windows of the attack
+period the false-positive rate is 17--22\%, which reflects remaining drift
+between the two recording periods; it barely changes when the 30 minutes
+after each attack are excluded (17--20\%). The detectors find 93--95\% of the
+windows of the dominant episode, but only 53--65\% of the windows of the
+other 24 evaluation episodes. Precision and F1 depend on the ratio of
+normal to attack windows in this test set (39{,}513 normal against 4{,}959
+attack windows), so recall, FPR and ROC-AUC are the more informative columns.
+
+\begin{table}[t]
+\caption{Clean detection on held-out normal and evaluation attack windows
+(SWaT, seed 42)}
+\label{tab:clean}
+\centering
+\footnotesize
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{@{}lcccccc@{}}
+\toprule
+Detector & $\tau$ & Prec. & Recall & F1 & FPR & ROC-AUC \\
+\midrule
+LSTM-ED        & 0.0124 & 0.375 & 0.823 & 0.516 & 0.172 & 0.900 \\
+1D-CNN AE      & 0.0165 & 0.327 & 0.866 & 0.475 & 0.224 & 0.913 \\
+Transformer AE & 0.0196 & 0.362 & 0.839 & 0.506 & 0.185 & 0.902 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The K1 surrogates rank windows almost exactly like their targets
+(Spearman correlation of scores 0.95--0.98). Their gradients agree less on
+near-threshold windows: the median cosine similarity to the target's
+gradient is 0.46--0.60 for the CNN and 0.69--0.78 for the other two
+detectors.
+
+\begin{table}[t]
+\caption{Valid evasion rate (\%) on near-threshold windows,
+$\epsilon{=}0.1$. K1: mean over three surrogates. Higher means easier to
+evade. Confidence intervals of the main comparisons are given in the text.}
+\label{tab:ver}
+\centering
+\footnotesize
+\setlength{\tabcolsep}{5pt}
+\begin{tabular}{@{}llccc@{}}
+\toprule
+ & Attack & LSTM-ED & 1D-CNN AE & Transformer AE \\
+\midrule
+\multicolumn{5}{@{}l}{\textit{Bounded by $\epsilon$}} \\
+$k{=}1$ & PGD, K0           & 1.0 & 2.3 & 3.4 \\
+        & PGD, K1           & 0.7 & 0.9 & 2.5 \\
+        & Replay-$\epsilon$ & 0.3 & 0.5 & 0.1 \\
+        & Noise             & 0.1 & 0.4 & 0.3 \\
+\addlinespace
+$k{=}8$ & PGD, K0           & 1.7 & 8.2 & 9.1 \\
+        & PGD, K1           & 0.8 & 2.7 & 4.3 \\
+        & Replay-$\epsilon$ & 0.9 & 1.8 & 2.0 \\
+        & Noise             & 0.0 & 0.4 & 0.1 \\
+\midrule
+\multicolumn{5}{@{}l}{\textit{Not bounded by $\epsilon$}} \\
+$k{=}1$ & Replay            & 23.7 & 25.0 & 24.1 \\
+        & Stale data        & 24.5 & 27.7 & 24.8 \\
+\addlinespace
+$k{=}8$ & Replay            & 18.4 & 18.6 & 16.0 \\
+        & Stale data        & 18.7 &  9.5 &  7.0 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Q1: Value of Knowing the Weights}
+
+Table~\ref{tab:ver} and Fig.~\ref{fig:verk} give the valid evasion rates.
+White-box PGD reaches at most 9.1\% at $k{=}8$ (Transformer; 95\% CI
+1.7--23.5\%). The K1 surrogate is weaker on all three detectors, e.g.\
+2.7\% (CI 0.3--7.4\%) against 8.2\% (CI 1.6--19.1\%) for the CNN. The paired difference between K0 and K1 is
+significant for the CNN at every $k$ and for the Transformer at
+$k \le 2$, but not for the LSTM. The transfer ratio K1/K0 is 0.33--0.52
+for the CNN (upper confidence limit at most 0.72) and 0.47--0.74 for the
+Transformer. For the LSTM the intervals include 1, so no loss can be
+claimed. The CNN, whose surrogates agree least with the target gradient,
+also shows the largest loss.
+
+The LSTM detector was the hardest to evade: no attack bounded by
+$\epsilon$ exceeded a valid evasion rate of 2.1\% against it.
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=\textwidth]{VER_vs_k_near.png}
+\caption{Valid evasion rate against the number of compromised sensors $k$
+on near-threshold windows. Solid: PGD; dashed: baselines. Error bars on
+K1: standard deviation over three surrogates.}
+\label{fig:verk}
+\end{figure*}
+
+\subsection{Q2: Learned versus Model-Free Attacks}
+
+\textit{Equal budget.} When replay is limited to the same $\epsilon$,
+white-box PGD is significantly better on the CNN and the Transformer at
+every $k$. At $k{=}8$ the paired difference is 6.4 points for the CNN
+(CI 1.4--15.2) and 7.2 points for the Transformer (CI 0.9--19.2).
+PGD at K1 is also better than Replay-$\epsilon$ on the Transformer at
+every $k$ and on the CNN at $k \le 2$, although at $k{=}1$ the lower
+confidence limits are close to zero. Random noise on the
+same sensors almost never evades (at most 0.5\%), so the gradient
+direction, not the change itself, drives PGD's success.
+
+\textit{Unbounded baselines.} Replay and stale data are not limited by
+$\epsilon$ and can move a sensor across its whole range. They reach about
+24--28\% at $k{=}1$. Replay is significantly better than white-box PGD
+at $k{=}1$ on all three detectors and at $k{=}2$ on the LSTM and the CNN;
+at $k{=}8$ the difference is not significant. Stale data is significantly
+better than PGD only at $k{=}1$.
+
+Model knowledge therefore helps only when the attacker is restricted to
+small changes. This may explain why model-free attacks looked strong in
+\cite{erba2022} while white-box studies report high evasion: the two
+settings use different magnitude budgets.
+
+\subsection{Q3: Effect of the Validity Filter}
+\label{sec:q3}
+
+With gradient selection that ignores the normal range, white-box PGD
+reached a valid evasion rate of at most 3.4\%. At $k{=}8$, 78\% of its raw
+evasions failed the range check and only 13\% were valid (the support classifiers rejected the other 9\%). With range-aware
+selection, no PGD evasion failed the range check, the valid share of raw
+evasions rose to 48\%, and the valid evasion rate rose to 9.1\%. The
+remaining invalid evasions, about half of the raw evasions, were rejected by
+the support classifiers. The range check is a deterministic rule, whereas the
+classifier stage is only a proxy for physical validity (see below), so this
+second part of the gap is less certain than the first.
+
+Fig.~\ref{fig:rawvalid} compares raw and valid evasion for every attack.
+The filter removes a large part of PGD's raw evasions: against the LSTM,
+9.7\% of windows were pushed below the threshold but only 1.7\% remained
+valid attacks. Replay loses 7--9 points, while almost every raw evasion by
+stale data stays valid. Raw evasion alone would therefore overstate the
+learned attack most.
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=\textwidth]{evasion_raw_vs_valid.png}
+\caption{Raw and valid evasion of each attack ($k{=}8$, near-threshold
+windows). Light bar: share of windows whose score was pushed below the
+threshold (raw). Dark bar: share that is also still classified as an
+attack and stays in range (valid). The light part above each dark bar is
+what the validity filter removes. K1 is the mean over three surrogates.}
+\label{fig:rawvalid}
+\end{figure*}
+
+On near-threshold windows the gap $\mathrm{RER}-\mathrm{VER}$ reaches 12
+percentage points for white-box PGD and 17 points for replay at $k{=}1$,
+so counting raw evasions would overstate vulnerability by up to these
+amounts. The
+validity filter itself is permissive: its classifiers label 56\% of
+held-out normal windows as attacks, so the reported valid evasion rates are
+likely upper bounds.
+
+\subsection{Which Attack Windows Can Be Hidden?}
+\label{sec:margin}
+
+Table~\ref{tab:margin} groups windows by their clean score margin
+$S/\tau$. Bounded attacks evade only windows within twice the threshold.
+Unbounded replay also hides some windows up to $10\tau$. Windows above
+$10\tau$, mostly from attacks that shut down plant stages, were almost
+never hidden by any attack. For each attack, valid evasions came from at
+most 9 of the 17--19 near-threshold episodes, which explains the wide
+intervals in Table~\ref{tab:ver}.
+
+The near-threshold cut-off of $10\tau$ does not drive these conclusions.
+With cut-offs of $5\tau$ and $20\tau$, the valid evasion rates of bounded
+attacks changed by at most 2 percentage points and those of unbounded
+attacks by at most 4, and the order of the attacks was unchanged on every
+detector; only PGD at K1 and Replay-$\epsilon$ remained tied on the LSTM.
+
+\begin{table}[t]
+\caption{Valid evasion rate (\%) by clean score margin ($k{=}8$, all three
+detectors pooled; $n$ = number of windows)}
+\label{tab:margin}
+\centering
+\footnotesize
+\setlength{\tabcolsep}{3.5pt}
+\begin{tabular}{@{}lrccccc@{}}
+\toprule
+$S/\tau$ & $n$ & PGD K0 & PGD K1 & Replay-$\epsilon$ & Replay & Stale \\
+\midrule
+1--2    & 724      & 21.0 & 8.5 & 5.0 & 21.4 & 20.6 \\
+2--5    & 1{,}311  & 0.0  & 0.0 & 0.0 & 15.7 & 8.8 \\
+5--10   & 278      & 0.0  & 0.0 & 0.0 & 17.3 & 0.0 \\
+$>10$   & 10{,}223 & 0.0  & 0.0 & 0.0 & 0.4  & 0.1 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+A sweep of $\epsilon$ from 0.02 to 0.3 at $k{=}4$ showed that white-box
+PGD gains little beyond $\epsilon{=}0.1$--$0.2$ (e.g.\ 7.1\% to 8.0\% for
+the CNN from 0.1 to 0.2), which supports the chosen budget.
+
+% ==================================================================
+\section{Discussion and Limitations}
+\label{sec:discussion}
+
+In this setting, small bounded perturbations could hide only attacks
+whose anomaly score was already close to the threshold. Attacks with large
+physical effects remained detected, in line with \cite{kravchik2022}.
+Hiding the weights reduced white-box success on two of three detectors,
+and the LSTM detector resisted all bounded attacks. For defenders, this
+suggests that the detector architecture matters, and that replay of
+recorded data remains the main practical threat when an attacker can
+rewrite a few sensors freely.
+
+The results are preliminary and have the following limitations:
+\begin{itemize}
+\item One dataset and one period: SWaT, with five drifting analysers
+removed. Attacks on those analysers are not evaluated.
+\item Only K0 and K1. Unknown architecture and unknown training data (K2,
+K3) are not yet tested.
+\item The validity filter is a proxy for physical validity. It is
+permissive on held-out normal data, which suggests it partly learned the
+recording period.
+\item The held-out false-positive rate (17--22\%) is high and recall on the
+smaller episodes is only 53--65\%, so the detectors are not
+deployment-ready.
+\item Evasions come from a small number of episodes, and confidence
+intervals are wide.
+\item The main results cover only the near-threshold windows (about 18\% of
+the detected windows); on all other windows bounded attacks almost never
+succeed.
+\item The choice $\epsilon{=}0.1$, the near-threshold cut-off of $10\tau$
+and range-aware selection are our design choices.
+\end{itemize}
+
+% ==================================================================
+\section{Conclusion and Future Work}
+\label{sec:conclusion}
+
+This paper implemented the first two knowledge levels of a gray-box
+evaluation framework on SWaT. Under an equal perturbation budget, model
+knowledge helped: white-box PGD beat bounded replay on two of three
+detectors, and on these two a surrogate that differs only in its weights
+kept roughly one third to three quarters of that success. Without a
+budget, simple replay was stronger when a single sensor was compromised. Selecting sensors without
+regard to the normal range made most evasions invalid, which shows why
+validity must be checked. Future work will add the K2 and K3 levels, the
+Tennessee Eastman Process, a stronger validity filter and defences.
+
+
+% ==================================================================
+\begin{thebibliography}{00}
+
+\bibitem{liu2024}
+Y. Liu, L. Xu, S. Yang, D. Zhao, and X. Li,
+``Adversarial sample attacks and defenses based on LSTM-ED in industrial
+control systems,'' \textit{Computers \& Security}, vol. 140,
+Art. no. 103750, 2024, doi: 10.1016/j.cose.2024.103750.
+
+\bibitem{jia2021}
+Y. Jia, J. Wang, C. M. Poskitt, S. Chattopadhyay, J. Sun, and Y. Chen,
+``Adversarial attacks and mitigation for anomaly detectors of
+cyber-physical systems,'' \textit{Int. J. Critical Infrastructure
+Protection}, vol. 34, Art. no. 100452, 2021,
+doi: 10.1016/j.ijcip.2021.100452.
+
+\bibitem{khaw2024}
+Y. M. Khaw, A. A. Jahromi, M. F. M. Arani, and D. Kundur,
+``Evasive attacks against autoencoder-based cyberattack detection systems
+in power systems,'' \textit{Energy and AI}, vol. 17, Art. no. 100381,
+2024, doi: 10.1016/j.egyai.2024.100381.
+
+\bibitem{perales2022}
+A. L. Perales G\'omez, L. Fern\'andez-Maim\'o, F. J. Garc\'ia Clemente,
+J. A. Maroto Morales, A. Huertas Celdr\'an, and G. Bovet,
+``A methodology for evaluating the robustness of anomaly detectors to
+adversarial attacks in industrial scenarios,'' \textit{IEEE Access},
+vol. 10, pp. 124582--124594, 2022, doi: 10.1109/ACCESS.2022.3224930.
+
+\bibitem{erba2022}
+A. Erba and N. O. Tippenhauer,
+``Assessing model-free anomaly detection in industrial control systems
+against generic concealment attacks,'' in \textit{Proc. Annual Computer
+Security Applications Conf. (ACSAC)}, 2022,
+doi: 10.1145/3564625.3564633.
+
+\bibitem{zizzo2020}
+G. Zizzo, C. Hankin, S. Maffeis, and K. Jones,
+``Adversarial attacks on time-series intrusion detection for industrial
+control systems,'' in \textit{Proc. IEEE TrustCom}, 2020,
+doi: 10.1109/TrustCom50675.2020.00121.
+
+\bibitem{ghosh2026}
+M. Ghosh, A. Meshram, M. Karch, C. Haas, X. Zhang, and M. Singh,
+``FEVA-ICS: Benchmarking adversarial robustness of machine learning-based
+intrusion detection systems in industrial control systems,'' in
+\textit{Proc. ACM Cyber-Physical System Security Workshop
+(CPSS@AsiaCCS)}, 2026, pp. 47--62, doi: 10.1145/3775042.3807884.
+
+\bibitem{meskini2026}
+I. H. Meskini, C. Alcaraz, R. Rom\'an Castro, and J. Lopez,
+``Analysis of transferable adversarial evasion attack detection in IoT and
+industrial ADS,'' \textit{IEEE Open J. Comput. Soc.}, vol. 7,
+pp. 142--153, 2026, doi: 10.1109/OJCS.2025.3649157.
+
+\bibitem{erba2020}
+A. Erba, R. Taormina, S. Galelli, M. Pogliani, M. Carminati, S. Zanero,
+and N. O. Tippenhauer,
+``Constrained concealment attacks against reconstruction-based anomaly
+detectors in industrial control systems,'' in \textit{Proc. Annual
+Computer Security Applications Conf. (ACSAC)}, 2020, doi: 10.1145/3427228.3427660.
+
+\bibitem{zhuo2023}
+Y. Zhuo, Z. Yin, and Z. Ge,
+``Attack and defense: Adversarial security of data-driven FDC systems,''
+\textit{IEEE Trans. Industrial Informatics}, vol. 19, no. 1, pp. 5--19,
+2023, doi: 10.1109/TII.2022.3197190.
+
+\bibitem{pozdnyakov2024}
+V. Pozdnyakov, A. Kovalenko, I. Makarov, M. Drobyshevskiy, and
+K. Lukyanov,
+``Adversarial attacks and defenses in fault detection and diagnosis: A
+comprehensive benchmark on the Tennessee Eastman Process,'' \textit{IEEE
+Open J. Industrial Electronics Society}, vol. 5, 2024,
+doi: 10.1109/OJIES.2024.3401396.
+
+\bibitem{papernot2017}
+N. Papernot, P. McDaniel, I. Goodfellow, S. Jha, Z. B. Celik, and
+A. Swami,
+``Practical black-box attacks against machine learning,'' in
+\textit{Proc. ACM Asia Conf. Computer and Communications Security
+(AsiaCCS)}, 2017, pp. 506--519, doi: 10.1145/3052973.3053009.
+
+\bibitem{xu2025}
+L. Xu, Z. Yang, D. Zhao, F. Yu, Y. Zhou, and H. Zhang,
+``G-VAE: Variational autoencoder-based adversarial attacks and defenses
+in industrial control systems,'' \textit{Computers and Electrical
+Engineering}, vol. 124, Art. no. 110290, 2025,
+doi: 10.1016/j.compeleceng.2025.110290.
+
+\bibitem{naqvi2025}
+S. S. A. Naqvi, C. Zhou, P. Xu, Y. Li, J. Jiashu, and M. Uzair,
+``Adversarial feature generation for ML-based intrusion detection in the
+petrochemical industry,'' \textit{J. Information Security and
+Applications}, vol. 94, Art. no. 104215, 2025,
+doi: 10.1016/j.jisa.2025.104215.
+
+\bibitem{kravchik2022}
+M. Kravchik and A. Shabtai,
+``Efficient cyber attack detection in industrial control systems using
+lightweight neural networks and PCA,'' \textit{IEEE Trans. Dependable
+and Secure Computing}, vol. 19, no. 4, pp. 2179--2197, 2022,
+doi: 10.1109/TDSC.2021.3050101.
+
+\bibitem{goh2016}
+J. Goh, S. Adepu, K. N. Junejo, and A. Mathur,
+``A dataset to support research in the design of secure water treatment
+systems,'' in \textit{Critical Information Infrastructures Security (CRITIS 2016)},
+LNCS vol.~10242. Cham, Switzerland: Springer, 2017, pp. 88--99,
+doi: 10.1007/978-3-319-71368-7\_8.
+
+\bibitem{mathur2016}
+A. P. Mathur and N. O. Tippenhauer,
+``SWaT: A water treatment testbed for research and training on ICS
+security,'' in \textit{Proc. Int. Workshop on Cyber-physical Systems for
+Smart Water Networks (CySWater)}, 2016, pp. 31--36.
+
+\bibitem{madry2018}
+A. Madry, A. Makelov, L. Schmidt, D. Tsipras, and A. Vladu,
+``Towards deep learning models resistant to adversarial attacks,'' in
+\textit{Proc. Int. Conf. Learning Representations (ICLR)}, 2018, arXiv:1706.06083.
+
+\end{thebibliography}
+
+\end{document}

@@ -1,0 +1,74 @@
+[
+  {
+    "target": "LSTM-ED",
+    "level": "K1",
+    "arch": "LSTM-ED",
+    "data": "target",
+    "seed": 101,
+    "file": "LSTM-ED__K1__s101.pt"
+  },
+  {
+    "target": "LSTM-ED",
+    "level": "K1",
+    "arch": "LSTM-ED",
+    "data": "target",
+    "seed": 102,
+    "file": "LSTM-ED__K1__s102.pt"
+  },
+  {
+    "target": "LSTM-ED",
+    "level": "K1",
+    "arch": "LSTM-ED",
+    "data": "target",
+    "seed": 103,
+    "file": "LSTM-ED__K1__s103.pt"
+  },
+  {
+    "target": "CNN1D-AE",
+    "level": "K1",
+    "arch": "CNN1D-AE",
+    "data": "target",
+    "seed": 101,
+    "file": "CNN1D-AE__K1__s101.pt"
+  },
+  {
+    "target": "CNN1D-AE",
+    "level": "K1",
+    "arch": "CNN1D-AE",
+    "data": "target",
+    "seed": 102,
+    "file": "CNN1D-AE__K1__s102.pt"
+  },
+  {
+    "target": "CNN1D-AE",
+    "level": "K1",
+    "arch": "CNN1D-AE",
+    "data": "target",
+    "seed": 103,
+    "file": "CNN1D-AE__K1__s103.pt"
+  },
+  {
+    "target": "Transformer-AE",
+    "level": "K1",
+    "arch": "Transformer-AE",
+    "data": "target",
+    "seed": 101,
+    "file": "Transformer-AE__K1__s101.pt"
+  },
+  {
+    "target": "Transformer-AE",
+    "level": "K1",
+    "arch": "Transformer-AE",
+    "data": "target",
+    "seed": 102,
+    "file": "Transformer-AE__K1__s102.pt"
+  },
+  {
+    "target": "Transformer-AE",
+    "level": "K1",
+    "arch": "Transformer-AE",
+    "data": "target",
+    "seed": 103,
+    "file": "Transformer-AE__K1__s103.pt"
+  }
+]
